@@ -106,7 +106,9 @@ def scan(
         )
 
     nuclei = _nuclei_path()
-    args = [nuclei, "-jsonl", "-silent", "-disable-update-check"]
+    # No -disable-update-check: on a box with no templates yet, Nuclei must be
+    # allowed to fetch them, otherwise the scan fails with "no templates".
+    args = [nuclei, "-jsonl", "-silent"]
     for target in targets:
         args += ["-u", target]
     if severities:
@@ -145,9 +147,14 @@ def scan(
                 "stderr": completed.stderr.strip()[:2000],
             },
         )
+        stderr = completed.stderr.strip()
+        if "no templates" in stderr.lower():
+            raise ReconError(
+                "nuclei has no templates installed. Run 'nuclei -update-templates' "
+                "once (needs internet), then retry."
+            )
         raise ReconError(
-            f"nuclei exited with code {completed.returncode}: "
-            f"{completed.stderr.strip()[:500]}"
+            f"nuclei exited with code {completed.returncode}: {stderr[:500]}"
         )
 
     audit.append(

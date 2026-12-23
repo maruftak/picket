@@ -24,6 +24,7 @@ from .audit import AuditLog, verify
 from .env import run_checks
 from .errors import PicketError
 from .recon.nmap import HostFinding, PortFinding, scan
+from .recon.nuclei import VulnFinding
 from .recon.nuclei import scan as vuln_scan
 from .report.llm import OllamaReporter
 from .scope import load_scope
@@ -136,11 +137,27 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 def _cmd_report(args: argparse.Namespace) -> int:
     scope = load_scope(args.scope)
     audit = AuditLog(args.log)
-    raw = json.loads(Path(args.findings).read_text(encoding="utf-8"))
-    findings = _dicts_to_findings(raw)
+    findings: list[HostFinding] = []
+    if Path(args.findings).exists():
+        findings = _dicts_to_findings(
+            json.loads(Path(args.findings).read_text(encoding="utf-8"))
+        )
+    vulns: list[VulnFinding] | None = None
+    if args.vuln_findings and Path(args.vuln_findings).exists():
+        vulns = [
+            VulnFinding(**item)
+            for item in json.loads(Path(args.vuln_findings).read_text(encoding="utf-8"))
+        ]
     reporter = OllamaReporter(model=args.model, host=args.host, port=args.port)
-    report = reporter.draft(scope, findings, audit.head())
-    audit.append("report.generated", {"scope": scope.name, "model": args.model})
+    report = reporter.draft(scope, findings, audit.head(), vulns)
+    audit.append(
+        "report.generated",
+        {
+            "scope": scope.name,
+            "model": args.model,
+            "vulns": 0 if vulns is None else len(vulns),
+        },
+    )
     Path(args.output).write_text(report, encoding="utf-8")
     print(f"report -> {args.output}")
     return 0
@@ -223,6 +240,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.add_argument("--scope", required=True)
     p_report.add_argument("--log", default="picket-audit.jsonl")
     p_report.add_argument("--findings", default="findings.json")
+    p_report.add_argument(
+        "--vuln-findings",
+        default=None,
+        help="optional nuclei findings JSON to include a vulnerability section",
+    )
     p_report.add_argument("-o", "--output", default="report.md")
     p_report.add_argument("--model", default="qwen2.5:1.5b")
     p_report.add_argument("--host", default="127.0.0.1")

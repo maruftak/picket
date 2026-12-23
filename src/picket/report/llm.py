@@ -22,7 +22,18 @@ from dataclasses import dataclass
 
 from ..errors import ReportError
 from ..recon.nmap import HostFinding
+from ..recon.nuclei import VulnFinding
 from ..scope import Scope
+
+# Highest first; anything unrecognized sorts last.
+_SEVERITY_ORDER = {
+    "critical": 0,
+    "high": 1,
+    "medium": 2,
+    "low": 3,
+    "info": 4,
+    "unknown": 5,
+}
 
 DEFAULT_MODEL = "qwen2.5:1.5b"
 DEFAULT_HOST = "127.0.0.1"
@@ -64,8 +75,18 @@ def _findings_to_rows(findings: list[HostFinding]) -> list[dict[str, object]]:
     return rows
 
 
+def _sorted_vulns(vulns: list[VulnFinding]) -> list[VulnFinding]:
+    return sorted(
+        vulns, key=lambda v: _SEVERITY_ORDER.get(v.severity.lower(), len(_SEVERITY_ORDER))
+    )
+
+
 def build_deterministic_report(
-    scope: Scope, findings: list[HostFinding], audit_head: str, prose: str | None = None
+    scope: Scope,
+    findings: list[HostFinding],
+    audit_head: str,
+    prose: str | None = None,
+    vulns: list[VulnFinding] | None = None,
 ) -> str:
     """Assemble the always-present report body. ``prose`` is optional model output."""
     lines: list[str] = [
@@ -74,7 +95,7 @@ def build_deterministic_report(
         f"**Authorization:** {scope.authorization}",
         f"**Audit chain head:** `{audit_head}`",
         "",
-        "## Findings",
+        "## Open ports",
         "",
     ]
     rows = _findings_to_rows(findings)
@@ -90,6 +111,20 @@ def build_deterministic_report(
                 svc = port["service"] or "unknown"
                 product = f" ({port['product']})" if port["product"] else ""
                 lines.append(f"- `{port['port']}/{port['protocol']}` — {svc}{product}")
+        lines.append("")
+
+    if vulns is not None:
+        lines += ["## Vulnerability findings", ""]
+        if not vulns:
+            lines.append("_No vulnerability findings._")
+            lines.append("")
+        for vuln in _sorted_vulns(vulns):
+            name = vuln.name or vuln.template_id or "finding"
+            where = f" — {vuln.matched_at}" if vuln.matched_at else ""
+            lines.append(
+                f"- **[{vuln.severity.upper()}]** {name} "
+                f"(`{vuln.template_id}`) on {vuln.host}{where}"
+            )
         lines.append("")
 
     if prose:
@@ -144,12 +179,28 @@ class OllamaReporter:
             raise ReportError(f"unexpected response from model: {exc}") from exc
         return str(payload.get("response", "")).strip()
 
-    def draft(self, scope: Scope, findings: list[HostFinding], audit_head: str) -> str:
+    def draft(
+        self,
+        scope: Scope,
+        findings: list[HostFinding],
+        audit_head: str,
+        vulns: list[VulnFinding] | None = None,
+    ) -> str:
         """Return a full report; model prose is best-effort over a solid template."""
-        rows = _findings_to_rows(findings)
+        payload: dict[str, object] = {"open_ports": _findings_to_rows(findings)}
+        if vulns is not None:
+            payload["vulnerabilities"] = [
+                {
+                    "id": v.template_id,
+                    "name": v.name,
+                    "severity": v.severity,
+                    "host": v.host,
+                }
+                for v in vulns
+            ]
         prompt = (
             "Authorized scan findings (JSON):\n"
-            + json.dumps(rows, indent=2)
+            + json.dumps(payload, indent=2)
             + "\n\nWrite the findings summary now."
         )
         try:
@@ -157,4 +208,4 @@ class OllamaReporter:
         except ReportError:
             # Model failure must not lose the report: fall back to table-only.
             prose = None
-        return build_deterministic_report(scope, findings, audit_head, prose)
+        return build_deterministic_report(scope, findings, audit_head, prose, vulns)

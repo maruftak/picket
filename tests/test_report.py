@@ -8,6 +8,7 @@ import pytest
 
 from picket.errors import ReportError
 from picket.recon.nmap import HostFinding, PortFinding
+from picket.recon.nuclei import VulnFinding
 from picket.report.llm import OllamaReporter, build_deterministic_report
 from picket.scope import Scope
 
@@ -56,6 +57,34 @@ def test_prose_is_appended_when_present() -> None:
     )
     assert "Narrative summary" in report
     assert "Looks fine." in report
+
+
+@pytest.mark.unit
+def test_vuln_section_sorted_by_severity() -> None:
+    vulns = [
+        VulnFinding("t-low", "Low thing", "low", "192.168.56.10", "http://x/a"),
+        VulnFinding("t-crit", "Crit thing", "critical", "192.168.56.10", "http://x/b"),
+        VulnFinding("t-med", "Med thing", "medium", "192.168.56.10", "http://x/c"),
+    ]
+    report = build_deterministic_report(_scope(), _findings(), "head", vulns=vulns)
+    assert "Vulnerability findings" in report
+    # Critical must appear before medium, medium before low.
+    assert (
+        report.index("Crit thing") < report.index("Med thing") < report.index("Low thing")
+    )
+    assert "[CRITICAL]" in report
+
+
+@pytest.mark.unit
+def test_empty_vuln_list_renders_none() -> None:
+    report = build_deterministic_report(_scope(), _findings(), "head", vulns=[])
+    assert "No vulnerability findings" in report
+
+
+@pytest.mark.unit
+def test_no_vuln_arg_omits_section() -> None:
+    report = build_deterministic_report(_scope(), _findings(), "head")
+    assert "Vulnerability findings" not in report
 
 
 @pytest.mark.unit
