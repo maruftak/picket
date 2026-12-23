@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess  # nosec B404 - nmap is invoked with a fixed, non-shell arg list
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 - parses our own nmap output only
 from dataclasses import dataclass, field
 
 from ..audit import AuditLog

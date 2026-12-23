@@ -2,11 +2,13 @@
 
 Subcommands:
 
-* ``init``    — write a starter scope file you must edit before use.
-* ``scan``    — scope-gated recon; appends to the audit log, writes findings JSON.
-* ``report``  — draft a report from findings JSON using the local model.
-* ``verify``  — check the audit log's hash chain.
-* ``log``     — print the audit log as a readable timeline.
+* ``init``     — write a starter scope file you must edit before use.
+* ``scan``     — scope-gated port recon (nmap); writes findings JSON.
+* ``vulnscan`` — scope-gated vulnerability scan (nuclei); writes vuln findings JSON.
+* ``report``   — draft a report from findings JSON using the local model.
+* ``verify``   — check the audit log's hash chain.
+* ``log``      — print the audit log as a readable timeline.
+* ``doctor``   — check that nmap, nuclei and the local model are available.
 """
 
 from __future__ import annotations
@@ -19,8 +21,10 @@ from pathlib import Path
 
 from . import __version__
 from .audit import AuditLog, verify
+from .env import run_checks
 from .errors import PicketError
 from .recon.nmap import HostFinding, PortFinding, scan
+from .recon.nuclei import scan as vuln_scan
 from .report.llm import OllamaReporter
 from .scope import load_scope
 
@@ -85,6 +89,47 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         f"{open_count} open port(s). findings -> {args.findings}"
     )
     print(f"audit head: {audit.head()}")
+    return 0
+
+
+def _cmd_vulnscan(args: argparse.Namespace) -> int:
+    scope = load_scope(args.scope)
+    audit = AuditLog(args.log)
+    findings = vuln_scan(
+        scope,
+        audit,
+        targets=args.targets,
+        severities=args.severity,
+        extra_args=args.nuclei_arg,
+    )
+    Path(args.findings).write_text(
+        json.dumps([asdict(f) for f in findings], indent=2), encoding="utf-8"
+    )
+    by_sev: dict[str, int] = {}
+    for finding in findings:
+        by_sev[finding.severity] = by_sev.get(finding.severity, 0) + 1
+    summary = ", ".join(f"{sev}:{n}" for sev, n in sorted(by_sev.items())) or "none"
+    print(
+        f"vuln-scanned {len(args.targets)} target(s); {len(findings)} finding(s) "
+        f"({summary}). findings -> {args.findings}"
+    )
+    print(f"audit head: {audit.head()}")
+    return 0
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    checks = run_checks(host=args.host, port=args.port, model=args.model)
+    all_required_ok = True
+    for check in checks:
+        mark = "OK " if check.ok else "!! "
+        tag = "required" if check.required else "optional"
+        print(f"[{mark}] {check.name:<7} ({tag}): {check.detail}")
+        if check.required and not check.ok:
+            all_required_ok = False
+    if not all_required_ok:
+        print("\nsome required tools are missing.", file=sys.stderr)
+        return 1
+    print("\ncore ready.")
     return 0
 
 
@@ -156,6 +201,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_scan.set_defaults(func=_cmd_scan)
 
+    p_vuln = sub.add_parser("vulnscan", help="scope-gated vulnerability scan (nuclei)")
+    p_vuln.add_argument("--scope", required=True)
+    p_vuln.add_argument("--log", default="picket-audit.jsonl")
+    p_vuln.add_argument("--findings", default="vuln-findings.json")
+    p_vuln.add_argument(
+        "--severity", default=None, help="nuclei severities, e.g. medium,high,critical"
+    )
+    p_vuln.add_argument(
+        "--nuclei-arg",
+        action="append",
+        default=[],
+        help="extra nuclei arg (repeatable); use '=' for dash values",
+    )
+    p_vuln.add_argument(
+        "targets", nargs="+", help="URLs/hosts to scan (host must be in scope)"
+    )
+    p_vuln.set_defaults(func=_cmd_vulnscan)
+
     p_report = sub.add_parser("report", help="draft a report from findings (offline)")
     p_report.add_argument("--scope", required=True)
     p_report.add_argument("--log", default="picket-audit.jsonl")
@@ -174,6 +237,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_log.add_argument("--log", default="picket-audit.jsonl")
     p_log.add_argument("-v", "--verbose", action="store_true")
     p_log.set_defaults(func=_cmd_log)
+
+    p_doctor = sub.add_parser("doctor", help="check nmap, nuclei and the local model")
+    p_doctor.add_argument("--model", default="qwen2.5:1.5b")
+    p_doctor.add_argument("--host", default="127.0.0.1")
+    p_doctor.add_argument("--port", type=int, default=11434)
+    p_doctor.set_defaults(func=_cmd_doctor)
 
     return parser
 
