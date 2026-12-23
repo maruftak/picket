@@ -55,7 +55,8 @@ ollama pull qwen2.5:1.5b
 picket init -o scope.yaml
 
 # 2. Scope-gated scan. Out-of-scope targets abort before any packet is sent.
-picket scan --scope scope.yaml --ports 1-1024 --nmap-arg -sV 192.168.56.0/24
+# Note the '=' form for flags that start with '-' (e.g. --nmap-arg=-sV).
+picket scan --scope scope.yaml --ports 1-1024 --nmap-arg=-sV 192.168.56.0/24
 
 # 3. Draft a report offline from the findings.
 picket report --scope scope.yaml

@@ -149,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--nmap-arg",
         action="append",
         default=[],
-        help="extra nmap arg (repeatable), e.g. --nmap-arg -sV",
+        help="extra nmap arg (repeatable); use '=' for dash values, e.g. --nmap-arg=-sV",
     )
     p_scan.add_argument(
         "targets", nargs="+", help="hosts/CIDRs to scan (must be in scope)"
