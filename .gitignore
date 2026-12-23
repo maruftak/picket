@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Test / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Tooling
+.ruff_cache/
+.mypy_cache/
+
+# Engagement artifacts — NEVER commit real scopes, findings, logs or reports
+*.jsonl
+findings*.json
+report*.md
+scope.yaml
+!examples/scope.example.yaml
+
+# OS
+.DS_Store
